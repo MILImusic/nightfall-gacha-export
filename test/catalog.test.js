@@ -128,3 +128,19 @@ test("未知结果明确标记为待识别而不是伪装成普通低星", () =>
   assert.equal(store.records[0].rarity, null);
   assert.equal(store.records[0].metadataKnown, false);
 });
+
+test("旧缓存里推断出来的名字让位给内置表已核实的同一 ID，在线表/公告的照旧优先", () => {
+  const { enrichStore: enrich } = require("../src/main/catalog");
+  const record = { key: "k1", poolId: 30009, resultId: 13001057, timestampMs: 1 };
+  const inferred = enrich({ records: [record] }, { cards: [{ id: 13001057, name: "旧推断", character: "?", rarity: 6, source: "official-notice+unique-unknown-fallback" }] });
+  assert.equal(inferred.records[0].name, "献祭日");
+  const remote = enrich({ records: [record] }, { cards: [{ id: 13001057, name: "在线更正", character: "替罪羊", rarity: 6, source: "remote-catalog" }] });
+  assert.equal(remote.records[0].name, "在线更正");
+  assert.equal(enrich({ records: [record] }, {}).records[0].poolName, "羊群安息处");
+  const noticePool = enrich({ records: [record] }, { pools: [{ id: 30009, name: "众手织就的荣光", source: "official-notice" }] });
+  assert.equal(noticePool.records[0].poolName, "羊群安息处");
+  const newPool = enrich({ records: [{ ...record, poolId: 30010 }] }, { pools: [{ id: 30010, name: "众手织就的荣光", source: "official-notice" }] });
+  assert.equal(newPool.records[0].poolName, "众手织就的荣光");
+  const remotePool = enrich({ records: [record] }, { pools: [{ id: 30009, name: "在线更正", source: "remote-catalog" }] });
+  assert.equal(remotePool.records[0].poolName, "在线更正");
+});

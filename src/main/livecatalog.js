@@ -3,6 +3,13 @@ const path = require("node:path");
 
 const NOTICE_URL_PATTERN = /https:\/\/noticemgr\.happymaker\.com\.cn\/+noticeinfo\/v5\/getNoticeInfo\.json\?[^\s"']+/g;
 const REMOTE_CATALOG_URL = "https://raw.githubusercontent.com/MILImusic/nightfall-gacha-export/main/src/data/remote-catalog.json";
+// GitHub raw 在部分国内网络连不上，按顺序回落到 jsDelivr 镜像（同一份文件，镜像可能晚几小时）。
+// 单源超时比公告短：被黑洞的网络里不至于让「获取全部记录」多卡半分钟。
+const REMOTE_CATALOG_TIMEOUT_MS = 8000;
+const REMOTE_CATALOG_URLS = [
+  REMOTE_CATALOG_URL,
+  "https://cdn.jsdelivr.net/gh/MILImusic/nightfall-gacha-export@main/src/data/remote-catalog.json",
+];
 
 function plainText(html = "") {
   return String(html)
@@ -76,13 +83,15 @@ function buildDynamicCatalog({ poolSnapshot = [], records = [], knownCardIds = [
 }
 
 async function noticeUrlFromLog(logPath) {
-  const content = await fs.readFile(logPath, "utf8");
+  let content;
+  try { content = await fs.readFile(logPath, "utf8"); }
+  catch (error) { if (error.code === "ENOENT") return null; throw error; }
   return [...content.matchAll(NOTICE_URL_PATTERN)].at(-1)?.[0]?.replaceAll("&amp;", "&") ?? null;
 }
 
-async function fetchJson(url, fetchImpl = fetch) {
-  const response = await fetchImpl(url, { signal: AbortSignal.timeout(15000) });
-  if (!response.ok) throw new Error(`公告服务返回 HTTP ${response.status}`);
+async function fetchJson(url, fetchImpl = fetch, timeoutMs = 15000) {
+  const response = await fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs) });
+  if (!response.ok) throw new Error(`${new URL(url).host} 返回 HTTP ${response.status}`);
   return response.json();
 }
 
@@ -112,18 +121,25 @@ function mergeCatalogs(...catalogs) {
   return { pools: [...pools.values()], cards: [...cards.values()] };
 }
 
-async function fetchRemoteCatalog(fetchImpl = fetch) {
-  return normalizeRemoteCatalog(await fetchJson(REMOTE_CATALOG_URL, fetchImpl));
+async function fetchRemoteCatalogFrom(urls, fetchImpl = fetch) {
+  const errors = [];
+  for (const url of urls) {
+    try {
+      return { catalog: normalizeRemoteCatalog(await fetchJson(url, fetchImpl, REMOTE_CATALOG_TIMEOUT_MS)), url };
+    } catch (error) {
+      errors.push(`${new URL(url).host}: ${error.message}`);
+    }
+  }
+  throw new Error(errors.join("; "));
 }
 
-async function refreshLiveCatalog({ logPath, poolSnapshot, records, knownCardIds, cachePath, fetchImpl = fetch }) {
-  const cached = await loadLiveCatalog(cachePath);
-  let remote = { pools: [], cards: [] };
-  let remoteStatus = "ok";
-  try { remote = await fetchRemoteCatalog(fetchImpl); }
-  catch (error) { remoteStatus = `fallback-cache: ${error.message}`; }
-  const listUrl = await noticeUrlFromLog(logPath);
-  if (!listUrl) throw new Error("游戏日志里没有公告地址，请先启动一次游戏");
+async function fetchRemoteCatalog(fetchImpl = fetch) {
+  return (await fetchRemoteCatalogFrom(REMOTE_CATALOG_URLS, fetchImpl)).catalog;
+}
+
+async function fetchNoticeCatalog({ logPath, poolSnapshot, records, knownCardIds, fetchImpl }) {
+  const listUrl = logPath ? await noticeUrlFromLog(logPath) : null;
+  if (!listUrl) return { dynamic: { pools: [], cards: [], resolutions: [] }, listUrl: null, noticeStatus: "skipped: 游戏日志里没有公告地址" };
   const list = await fetchJson(listUrl, fetchImpl);
   const entries = Object.values(list?.data?.value ?? {}).flat()
     .filter((item) => item?.title?.includes("限时契约") || item?.title?.includes("遴选契约"));
@@ -132,11 +148,27 @@ async function refreshLiveCatalog({ logPath, poolSnapshot, records, knownCardIds
     const detailUrl = `https://noticemgr.happymaker.com.cn/noticeinfo/v4/queryNoticeInfo.json?id=${entry.id}&langCode=zh-CN&version=0`;
     notices.push(parseContractNotice((await fetchJson(detailUrl, fetchImpl))?.data?.value));
   }
-  const dynamic = buildDynamicCatalog({ poolSnapshot, records, knownCardIds }, notices);
+  return { dynamic: buildDynamicCatalog({ poolSnapshot, records, knownCardIds }, notices), listUrl, noticeStatus: "ok" };
+}
+
+async function refreshLiveCatalog({ logPath, poolSnapshot, records, knownCardIds, cachePath, fetchImpl = fetch }) {
+  const cached = await loadLiveCatalog(cachePath);
+  let remote = { pools: [], cards: [] };
+  let remoteStatus = "ok";
+  let remoteCatalogUrl = null;
+  try { ({ catalog: remote, url: remoteCatalogUrl } = await fetchRemoteCatalogFrom(REMOTE_CATALOG_URLS, fetchImpl)); }
+  catch (error) { remoteStatus = `fallback-cache: ${error.message}`; }
+  // 公告这一路失败（没起过游戏、公告服务出错）不再连带丢掉刚拉到的在线表：照样合并落盘。
+  let notice;
+  try { notice = await fetchNoticeCatalog({ logPath, poolSnapshot, records, knownCardIds, fetchImpl }); }
+  catch (error) { notice = { dynamic: { pools: [], cards: [], resolutions: [] }, listUrl: null, noticeStatus: `failed: ${error.message}` }; }
+  const { dynamic, listUrl, noticeStatus } = notice;
   const catalog = {
-    ...mergeCatalogs(cached, remote, dynamic), resolutions: dynamic.resolutions,
-    updatedAt: new Date().toISOString(), listUrl,
-    remoteCatalogUrl: REMOTE_CATALOG_URL, remoteStatus,
+    ...mergeCatalogs(cached, remote, dynamic),
+    // 公告这次没跑成时沿用上次的解析收据，不拿空数组盖掉。
+    resolutions: noticeStatus === "ok" ? dynamic.resolutions : (cached.resolutions ?? []),
+    updatedAt: new Date().toISOString(), listUrl: listUrl ?? cached.listUrl ?? null,
+    remoteCatalogUrl, remoteStatus, noticeStatus,
   };
   if (catalog.cards.length) {
     await fs.mkdir(path.dirname(cachePath), { recursive: true });
@@ -157,6 +189,6 @@ async function loadLiveCatalog(cachePath) {
 }
 
 module.exports = {
-  REMOTE_CATALOG_URL, buildDynamicCatalog, fetchRemoteCatalog, loadLiveCatalog, mergeCatalogs,
+  REMOTE_CATALOG_URL, REMOTE_CATALOG_URLS, buildDynamicCatalog, fetchRemoteCatalog, fetchRemoteCatalogFrom, loadLiveCatalog, mergeCatalogs,
   normalizeRemoteCatalog, noticeUrlFromLog, parseContractNotice, plainText, refreshLiveCatalog,
 };

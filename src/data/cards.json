@@ -27,6 +27,7 @@
   { "id": 13001026, "name": "熟手屠夫", "character": "主厨", "rarity": 5 },
   { "id": 13001027, "name": "雷霆统帅", "character": "将军", "rarity": 6 },
   { "id": 13001028, "name": "战地医生", "character": "白镰刀", "rarity": 4 },
+  { "id": 13001029, "name": "杯中藏锋", "character": "某某人", "rarity": 6 },
   { "id": 13001030, "name": "忠诚锋刃", "character": "刀锋", "rarity": 4 },
   { "id": 13001031, "name": "名流歌者", "character": "百灵夫人", "rarity": 5 },
   { "id": 13001032, "name": "率性导师", "character": "教鞭", "rarity": 4 },
@@ -45,5 +46,8 @@
   { "id": 13001052, "name": "热沙骑士", "character": "教鞭", "rarity": 6 },
   { "id": 13001054, "name": "造梦制片人", "character": "NG", "rarity": 6 },
   { "id": 13001056, "name": "无声裁决", "character": "黑哨", "rarity": 6 },
-  { "id": 13001058, "name": "研学休息日", "character": "提线人", "rarity": 5 }
+  { "id": 13001057, "name": "献祭日", "character": "替罪羊", "rarity": 6 },
+  { "id": 13001058, "name": "研学休息日", "character": "提线人", "rarity": 5 },
+  { "id": 13001062, "name": "终身监护人", "character": "监狱长", "rarity": 6 },
+  { "id": 13001063, "name": "执剑人", "character": "骑士", "rarity": 6 }
 ]

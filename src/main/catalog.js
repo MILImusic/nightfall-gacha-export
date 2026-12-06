@@ -25,8 +25,22 @@ function chronology(records) {
 function enrichStore(store, dynamic = {}) {
   const dynamicCards = new Map((dynamic.cards ?? []).map((card) => [Number(card.id), card]));
   const dynamicPools = new Map((dynamic.pools ?? []).map((pool) => [Number(pool.id), pool]));
-  const findCard = (id) => dynamicCards.get(Number(id)) ?? cardById.get(Number(id));
-  const findPool = (id) => dynamicPools.get(Number(id)) ?? poolById.get(Number(id));
+  // 动态目录（在线表/官方公告）一般优先于内置表；唯独「唯一未知结果」这类推断出来的旧缓存，
+  // 碰上内置表已核实的同一 ID 时让位给内置表（离线时旧推断不该盖过新版本的名字）。
+  const findCard = (id) => {
+    const dyn = dynamicCards.get(Number(id));
+    const fixed = cardById.get(Number(id));
+    if (dyn && fixed && String(dyn.source ?? "").includes("unique-unknown-fallback")) return fixed;
+    return dyn ?? fixed;
+  };
+  // 池名同理：公告推断的池 ID 取的是「命名空间里最大的那个」，碰上内置表已有的 ID 时以内置表为准；
+  // 在线表是人工维护的，仍可更正内置表。
+  const findPool = (id) => {
+    const dyn = dynamicPools.get(Number(id));
+    const fixed = poolById.get(Number(id));
+    if (dyn && fixed && dyn.source !== "remote-catalog") return fixed;
+    return dyn ?? fixed;
+  };
   const metrics = new Map();
   const groups = new Map();
   for (const record of chronology(store.records)) {

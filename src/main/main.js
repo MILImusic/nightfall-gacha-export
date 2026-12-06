@@ -82,6 +82,11 @@ async function refreshCatalogQuietly(records) {
       records,
       knownCardIds: cards.map((card) => card.id),
       cachePath: liveCatalogPath(),
+    }).then((catalog) => {
+      if (catalog.remoteStatus !== "ok" || String(catalog.noticeStatus).startsWith("failed")) {
+        console.warn("[catalog] 部分来源没取到：", { remote: catalog.remoteStatus, notice: catalog.noticeStatus });
+      }
+      return catalog;
     });
   } catch (error) {
     console.warn("[catalog] 自动更新失败，继续使用本地缓存：", error.message);
